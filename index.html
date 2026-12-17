@@ -29,9 +29,8 @@
 <script>
 const CLIENT_ID = '585391063468-o9cljcmcio0fe4f5k6uminhg762t6km5.apps.googleusercontent.com';
 const SCOPES = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy';
-// Paste extra Calendar IDs here, e.g. ['abc123@group.calendar.google.com']
-const EXTRA_CALENDAR_IDS = ['teamandroid@mcubeit.com'];
-const CALENDAR_IDS = ['primary', ...EXTRA_CALENDAR_IDS];
+// Only these calendars are used. New bookings go to the first one.
+const CALENDAR_IDS = ['teamandroid@mcubeit.com'];
 const API = 'https://www.googleapis.com/calendar/v3';
 const OPEN_HOUR = 9, CLOSE_HOUR = 17, SLOT_MIN = 30;
 
@@ -167,7 +166,7 @@ async function book(start, end, btn) {
       await refresh();
       return say('That slot was just taken.');
     }
-    await api('/calendars/primary/events', {
+    await api(`/calendars/${encodeURIComponent(CALENDAR_IDS[0])}/events`, {
       summary: $('title').value,
       start: { dateTime: start.toISOString() },
       end: { dateTime: end.toISOString() }
