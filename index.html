@@ -56,8 +56,9 @@
 <script>
 const CLIENT_ID = '585391063468-o9cljcmcio0fe4f5k6uminhg762t6km5.apps.googleusercontent.com';
 const CALENDAR_ID = 'teamandroid@mcubeit.com';
-const OPEN_WORD = 'available';          // events with this title open up time
-const OPEN_HOUR = 9, CLOSE_HOUR = 17;   // used for all-day "Available" events
+// Keep these the same as your "30 min with Team" booking page
+const OPEN_HOUR = 9, CLOSE_HOUR = 17;
+const WORK_DAYS = [1, 2, 3, 4, 5]; // Monday to Friday
 const SLOT_MIN = 30;
 
 const API = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(CALENDAR_ID) + '/events';
@@ -103,13 +104,14 @@ async function readMonth(first) {
   $('calname').textContent = data.summary + ' · ' + CALENDAR_ID;
   const open = [], busy = [];
   for (const ev of data.items) {
-    const allDay = !ev.start.dateTime;
     const s = new Date(ev.start.dateTime || ev.start.date + 'T00:00');
     const e = new Date(ev.end.dateTime || ev.end.date + 'T00:00');
-    if ((ev.summary || '').trim().toLowerCase() !== OPEN_WORD) {
-      if (ev.transparency !== 'transparent') busy.push([s, e]);
-    } else if (!allDay) open.push([s, e]);
-    else for (const d = new Date(s); d < e; d.setDate(d.getDate() + 1))
+    if (ev.transparency !== 'transparent') busy.push([s, e]);
+  }
+  const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  for (let n = 1; n <= days; n++) {
+    const d = new Date(first.getFullYear(), first.getMonth(), n);
+    if (WORK_DAYS.includes(d.getDay()))
       open.push([new Date(new Date(d).setHours(OPEN_HOUR)), new Date(new Date(d).setHours(CLOSE_HOUR))]);
   }
   return day => {
@@ -160,7 +162,7 @@ async function load(message) {
       if (slots.length && +day === +selected) queueMicrotask(pick);
     }
     $('cal').replaceChildren(...cells);
-    say(message || (count ? 'Highlighted dates are available.' : 'No availability. Add an "Available" event to this calendar.'));
+    say(message || (count ? 'Highlighted dates are available.' : 'No free slots this month.'));
   } catch (err) { say(err.message); }
 }
 
