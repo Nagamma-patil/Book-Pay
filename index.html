@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar booking</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: auto; padding: 1rem; }
+  button, input { font: inherit; padding: .45rem .8rem; }
+  #cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: .25rem; text-align: center; margin-bottom: 1rem; }
+  #cal button { padding: .45rem 0; }
+  #cal button:disabled { visibility: hidden; }
+  #cal button[aria-pressed="true"] { outline: 3px solid Highlight; }
+  #slots { display: flex; flex-wrap: wrap; gap: .5rem; }
+</style>
+</head>
+<body>
+<h1>Book a slot</h1>
+<button id="signin">Sign in with Google</button>
+<p><label>Title <input id="title" value="Meeting"></label></p>
+<p><button id="prev">Previous</button> <strong id="month"></strong> <button id="next">Next</button></p>
+<div id="cal"></div>
+<p id="status" role="status"></p>
+<h2>Events</h2><ul id="events"></ul>
+<h2>Free slots</h2><div id="slots"></div>
+
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script>
+const CLIENT_ID = '585391063468-c0l0bqu0ke3cdcqd8i58n2p1bovh2je9.apps.googleusercontent.com';
+const SCOPES = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy';
+const API = 'https://www.googleapis.com/calendar/v3';
+const OPEN_HOUR = 9, CLOSE_HOUR = 17, SLOT_MIN = 30;
+
+const $ = id => document.getElementById(id);
+const say = msg => $('status').textContent = msg;
+let token, tokenClient;
+
+const WORK_DAYS = [1, 2, 3, 4, 5]; // 0 = Sunday
+const today = new Date();
+let month = new Date(today.getFullYear(), today.getMonth(), 1);
+let selected = null;
+
+$('signin').onclick = () => {
+  if (!window.google) return say('Google script is still loading. Try again.');
+  tokenClient ||= google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: SCOPES,
+    callback: res => {
+      if (res.error) return say('Sign-in failed: ' + res.error);
+      token = res.access_token;
+      loadMonth().catch(e => say(e.message));
+    }
+  });
+  tokenClient.requestAccessToken();
+};
+
+async function api(path, body) {
+  if (!token) throw new Error('Sign in first.');
+  const res = await fetch(API + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || 'Request failed');
+  return data;
+}
+
+async function getBusy(timeMin, timeMax) {
+  const data = await api('/freeBusy', { timeMin, timeMax, items: [{ id: 'primary' }] });
+  const cal = data.calendars.primary;
+  if (cal.errors) throw new Error('Could not check availability.');
+  return cal.busy;
+}
+
+function freeSlots(day, busy) {
+  if (!WORK_DAYS.includes(day.getDay())) return [];
+  const open = new Date(day).setHours(OPEN_HOUR, 0, 0, 0);
+  const close = new Date(day).setHours(CLOSE_HOUR, 0, 0, 0);
+  const slots = [];
+  for (let t = open; t < close; t += SLOT_MIN * 60000) {
+    const s = new Date(t), e = new Date(t + SLOT_MIN * 60000);
+    if (s > new Date() && !busy.some(b => s < new Date(b.end) && e > new Date(b.start))) slots.push([s, e]);
+  }
+  return slots;
+}
+
+async function loadMonth() {
+  const shown = month;
+  const y = shown.getFullYear(), m = shown.getMonth();
+  $('month').textContent = shown.toLocaleDateString([], { month: 'long', year: 'numeric' });
+  $('cal').replaceChildren();
+  $('events').replaceChildren();
+  $('slots').replaceChildren();
+  say('Checking availability...');
+
+  const busy = await getBusy(shown.toISOString(), new Date(y, m + 1, 1).toISOString());
+  if (shown !== month) return; // user moved to another month
+
+  const cells = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => {
+    const el = document.createElement('small'); el.textContent = d; return el;
+  });
+  for (let i = 0; i < shown.getDay(); i++) cells.push(document.createElement('span'));
+  let count = 0;
+  for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) {
+    const day = new Date(y, m, d);
+    const btn = document.createElement('button');
+    btn.textContent = d;
+    btn.disabled = !freeSlots(day, busy).length;
+    if (!btn.disabled) count++;
+    btn.onclick = () => {
+      $('cal').querySelector('[aria-pressed]')?.removeAttribute('aria-pressed');
+      btn.setAttribute('aria-pressed', 'true');
+      selected = day;
+      loadDay().catch(e => say(e.message));
+    };
+    cells.push(btn);
+  }
+  $('cal').replaceChildren(...cells);
+  say(count ? 'Pick a date.' : 'No available dates this month.');
+}
+
+async function loadDay() {
+  const start = selected;
+  const end = new Date(start); end.setDate(end.getDate() + 1);
+
+  // 1. Read events
+  const query = new URLSearchParams({
+    timeMin: start.toISOString(), timeMax: end.toISOString(),
+    singleEvents: true, orderBy: 'startTime'
+  });
+  const { items = [] } = await api('/calendars/primary/events?' + query);
+  const time = d => new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  $('events').replaceChildren(...items.map(ev => {
+    const li = document.createElement('li');
+    const when = ev.start.dateTime ? `${time(ev.start.dateTime)} to ${time(ev.end.dateTime)}` : 'All day';
+    li.textContent = `${when}: ${ev.summary || '(no title)'}`;
+    return li;
+  }));
+
+  // 2. Show free slots
+  const busy = await getBusy(start.toISOString(), end.toISOString());
+  if (start !== selected) return;
+  const buttons = freeSlots(start, busy).map(([s, e]) => {
+    const btn = document.createElement('button');
+    btn.textContent = time(s);
+    btn.onclick = () => book(s, e, btn);
+    return btn;
+  });
+  $('slots').replaceChildren(...buttons);
+  say(buttons.length ? '' : 'No free slots on this day.');
+}
+
+// 3. Book a slot
+async function book(start, end, btn) {
+  btn.disabled = true;
+  try {
+    // Check again in case the slot was taken since the page loaded
+    if ((await getBusy(start.toISOString(), end.toISOString())).length) {
+      await refresh();
+      return say('That slot was just taken.');
+    }
+    await api('/calendars/primary/events', {
+      summary: $('title').value,
+      start: { dateTime: start.toISOString() },
+      end: { dateTime: end.toISOString() }
+    });
+    await refresh();
+    say('Booked.');
+  } catch (e) {
+    say(e.message);
+    btn.disabled = false;
+  }
+}
+
+async function refresh() {
+  const day = selected;
+  await loadMonth();
+  const btn = [...$('cal').querySelectorAll('button')].find(b => !b.disabled && +b.textContent === day.getDate());
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', 'true');
+  selected = day;
+  await loadDay();
+}
+
+function move(step) {
+  month = new Date(month.getFullYear(), month.getMonth() + step, 1);
+  selected = null;
+  loadMonth().catch(e => say(e.message));
+}
+$('prev').onclick = () => move(-1);
+$('next').onclick = () => move(1);
+</script>
+</body>
+</html>
