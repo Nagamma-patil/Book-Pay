@@ -29,6 +29,9 @@
 <script>
 const CLIENT_ID = '585391063468-o9cljcmcio0fe4f5k6uminhg762t6km5.apps.googleusercontent.com';
 const SCOPES = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy';
+// Paste extra Calendar IDs here, e.g. ['abc123@group.calendar.google.com']
+const EXTRA_CALENDAR_IDS = ['teamandroid@mcubeit.com'];
+const CALENDAR_IDS = ['primary', ...EXTRA_CALENDAR_IDS];
 const API = 'https://www.googleapis.com/calendar/v3';
 const OPEN_HOUR = 9, CLOSE_HOUR = 17, SLOT_MIN = 30;
 
@@ -68,10 +71,10 @@ async function api(path, body) {
 }
 
 async function getBusy(timeMin, timeMax) {
-  const data = await api('/freeBusy', { timeMin, timeMax, items: [{ id: 'primary' }] });
-  const cal = data.calendars.primary;
-  if (cal.errors) throw new Error('Could not check availability.');
-  return cal.busy;
+  const data = await api('/freeBusy', { timeMin, timeMax, items: CALENDAR_IDS.map(id => ({ id })) });
+  const cals = Object.values(data.calendars);
+  if (cals.some(c => c.errors)) throw new Error('Could not check a calendar. Check the Calendar ID.');
+  return cals.flatMap(c => c.busy);
 }
 
 function freeSlots(day, busy) {
@@ -130,7 +133,10 @@ async function loadDay() {
     timeMin: start.toISOString(), timeMax: end.toISOString(),
     singleEvents: true, orderBy: 'startTime'
   });
-  const { items = [] } = await api('/calendars/primary/events?' + query);
+  const lists = await Promise.all(CALENDAR_IDS.map(id =>
+    api(`/calendars/${encodeURIComponent(id)}/events?${query}`)));
+  const items = lists.flatMap(l => l.items || []).sort((a, b) =>
+    new Date(a.start.dateTime || a.start.date + 'T00:00') - new Date(b.start.dateTime || b.start.date + 'T00:00'));
   const time = d => new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   $('events').replaceChildren(...items.map(ev => {
     const li = document.createElement('li');
